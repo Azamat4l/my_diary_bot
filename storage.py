@@ -9,7 +9,7 @@ POINTS_FILE = "points.json"
 DATA_FOLDER = "user_data"
 REMINDERS_FILE = "reminders.json"
 TIMEZONE_FILE = "user_timezones.json"
-HIDDEN_MARKER = "\u2063"  # невидимый символ
+HIDDEN_MARKER = "\u2063" # невидимый символ
 os.makedirs(DATA_FOLDER, exist_ok=True)
 
 def get_user_data(user_id: int) -> dict:
@@ -99,7 +99,6 @@ def save_entry(user_id, entry_text, point_text):
         time_period = "🕛 День"
     else:
         time_period = "🌙 Вечер"
-
     existing = ""
     if os.path.exists(filepath):
         with open(filepath, "rb") as f:
@@ -113,16 +112,13 @@ def save_entry(user_id, entry_text, point_text):
                     existing = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
     else:
         existing = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
-
     header = f"\n\n{time_period} — {now.strftime('%Y-%m-%d %H:%M')}\n"
     point_line = f"📍 Пункт: {point_text.strip()}" if point_text.strip() else ""
     full_entry = header
     if point_line:
         full_entry += point_line + "\n"
     full_entry += entry_text.strip() + "\n"
-
     new_content = existing + "\n\n" + full_entry.strip()
-
     with open(filepath, "wb") as f:
         encrypted = config.cipher.encrypt(new_content.encode("utf-8"))
         f.write(encrypted)
