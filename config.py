@@ -5,7 +5,9 @@ from aiogram.enums import ParseMode
 from cryptography.fernet import Fernet
 import os
 
-load_dotenv()
+# Загружаем .env только если он есть (например, локально)
+if os.path.exists(".env"):
+    load_dotenv()
 
 # Получаем токен и ключ
 TOKEN = os.getenv("BOT_TOKEN")
