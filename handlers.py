@@ -97,6 +97,7 @@ class ComplaintStates(StatesGroup):
 # Хранилище состояния диалога: user_id -> {step: int, answers: list}
 user_states = {}
 
+# пока не используется оставим
 """
 def block_during_entry():
     def decorator(handler):
