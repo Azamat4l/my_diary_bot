@@ -11,6 +11,25 @@ REMINDERS_FILE = "reminders.json"
 TIMEZONE_FILE = "user_timezones.json"
 HIDDEN_MARKER = "\u2063" # невидимый символ
 os.makedirs(DATA_FOLDER, exist_ok=True)
+USERS_FILE = "users.json"
+
+def register_user(user_id: int):
+    if not os.path.exists(USERS_FILE):
+        with open(USERS_FILE, "w") as f:
+            json.dump([], f)
+    with open(USERS_FILE, "r") as f:
+        users = json.load(f)
+    if user_id not in users:
+        users.append(user_id)
+        with open(USERS_FILE, "w") as f:
+            json.dump(users, f)
+
+def get_total_users() -> int:
+    if not os.path.exists(USERS_FILE):
+        return 0
+    with open(USERS_FILE, "r") as f:
+        users = json.load(f)
+    return len(users)
 
 def get_user_data(user_id: int) -> dict:
     filepath = os.path.join(DATA_FOLDER, f"{user_id}.json")

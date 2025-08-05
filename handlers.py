@@ -14,7 +14,7 @@ fix_kb, get_point_keyboard, points_options_kb, location_choice_kb,
 reminder_count_kb, get_example_button, examples, reminder_menu_kb,
 ReplyKeyboardRemove, examples_menu_kb, location_request_kb,
 examples_section_kb, examples_edit_kb, examples as default_examples)
-from storage import (save_entry, 
+from storage import (save_entry, register_user, get_total_users,
 get_user_file, save_reminder_settings,
 clear_user_diary_with_backup, delete_last_entry, save_points, 
 load_reminder_settings, get_or_create_user_points,
@@ -618,25 +618,27 @@ async def add_more_points(message: Message, state: FSMContext):
     await state.clear()
 
 @router.message(Command("start"))
-#@block_during_entry()
+# @block_during_entry()  # включайте, если запись дневника может быть активна
 async def cmd_start(message: Message):
     user_id = message.from_user.id
+    register_user(user_id)  # сохраняем пользователя
+    total = get_total_users()  # получаем общее количество
     user_data = get_user_data(user_id)
     get_or_create_user_points(user_id)
-
     # 👇 Показываем выбор только 1 раз
     if not user_data.get("timezone_selected"):
         await message.answer_sticker("CAACAgIAAxkBAAIiwWiHwfHnzDHoKjSKpBNN9vQ5VmeHAAJUAANBtVYMarf4xwiNAfo2BA")
         await message.answer(
             "👋 Привет! Чтобы бот присылал напоминания по вашему времени, выберите один из вариантов:\n\n"
-            "📍 *Отправить местоположение* — чтобы определить ваш часовой пояс\n"
-            "❌ *Не отправлять* — тогда будет использоваться время сервера (UTC+5 — Екатеринбург)",
+            "📍 Отправить местоположение — чтобы определить ваш часовой пояс\n"
+            "❌ Не отправлять — тогда будет использоваться время сервера (UTC+5 — Екатеринбург)",
             reply_markup=location_choice_kb,
             parse_mode="Markdown"
         )
         return
-    # Основное меню — только если пользователь уже выбрал
+    # 👇 Вставляем количество пользователей прямо в приветствие
     await message.answer(
+        f"🧠 Дневник | {total} пользователей\n\n"
         f"👋 Дорогой, {message.chat.first_name}! Я — твой бот-дневник.\n\n"
         "Каждый день я буду напоминать тебе 3 раза:\n"
         "➕ Что хорошего случилось\n"
@@ -647,7 +649,7 @@ async def cmd_start(message: Message):
     )
     await message.answer(
         "💡 Несколько советов, чтобы не потеряться:\n"
-        "• Бот будет понимать когда вы нажимате на кнопки.\n"
+        "• Бот будет понимать когда вы нажимаете на кнопки.\n"
         "• Кнопки находятся внизу экрана — просто нажимай на них.\n"
         "• Если не видишь кнопок, попробуй нажать значок клавиатуры рядом с полем ввода.\n"
         "• Команды можно вводить вручную, начиная со знака «/», например /start.\n"
