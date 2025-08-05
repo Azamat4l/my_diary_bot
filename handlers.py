@@ -8,7 +8,7 @@ Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery)
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 import config
-from config import pending_reminders, bot
+from config import pending_reminders, bot, cipher
 from keyboards import (reminder_kb, remove_kb, start_kb, 
 fix_kb, get_point_keyboard, points_options_kb, location_choice_kb,
 reminder_count_kb, get_example_button, examples, reminder_menu_kb,
@@ -710,12 +710,6 @@ async def show_user_time(message: Message):
 # edit_diary.py
 DIARY_FOLDER = "diaries"
 
-QUESTIONS = [
-    "➕ Что за неделю было хорошего?",
-    "➖ Что за неделю не очень?",
-    "📌 Что нужно сделать?"
-]
-
 if not os.path.exists(DIARY_FOLDER):
     os.makedirs(DIARY_FOLDER)
 
@@ -733,17 +727,27 @@ def load_diary(user_id: int) -> list[str]:
     filepath = get_user_file(user_id)
     if not os.path.exists(filepath):
         return []
-    with open(filepath, "r", encoding="utf-8") as f:
-        content = f.read()
-        entries = [e.strip() for e in content.strip().split("\n\n") if e.strip()]
-        if entries and entries[0].startswith("Мой дневник"):
-            entries.pop(0)
-        return entries
+    try:
+        with open(filepath, "rb") as f:
+            encrypted_data = f.read()
+            decrypted_data = cipher.decrypt(encrypted_data).decode("utf-8")
+            entries = [e.strip() for e in decrypted_data.strip().split("\n\n") if e.strip()]
+            if entries and entries[0].startswith("Мой дневник"):
+                entries.pop(0)
+            return entries
+    except Exception as e:
+        print(f"Ошибка при расшифровке дневника: {e}")
+        return []
 
 def save_diary(user_id: int, records: list[str]):
-    filename = get_user_file(user_id)
-    with open(filename, "w", encoding="utf-8") as f:
-        f.write("\n\n".join(records))
+    filepath = get_user_file(user_id)
+    try:
+        content = "\n\n".join(records)
+        encrypted = cipher.encrypt(content.encode("utf-8"))
+        with open(filepath, "wb") as f:
+            f.write(encrypted)
+    except Exception as e:
+        print(f"Ошибка при шифровании дневника: {e}")
 
 @router.message(Command("cancel"), StateFilter("*"))
 #@block_during_entry()
