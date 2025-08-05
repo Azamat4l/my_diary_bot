@@ -12,8 +12,7 @@ if os.path.exists(".env"):
 # Получаем токен и ключ
 TOKEN = os.getenv("BOT_TOKEN")
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
-print("TOKEN",TOKEN) 
-print("ENCRYPTION_KEY ", ENCRYPTION_KEY)
+
 if not TOKEN:
     raise ValueError("❌ Токен не найден в .env!")
 if not ENCRYPTION_KEY:
