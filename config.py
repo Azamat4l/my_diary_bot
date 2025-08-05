@@ -10,7 +10,6 @@ load_dotenv()
 # Получаем токен и ключ
 TOKEN = os.getenv("BOT_TOKEN")
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
-ADMIN_ID = int(os.getenv("ADMIN_ID", "123456789"))  # заменишь на свой ID
 
 if not TOKEN:
     raise ValueError("❌ Токен не найден в .env!")
