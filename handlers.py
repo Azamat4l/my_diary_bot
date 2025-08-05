@@ -205,7 +205,7 @@ async def process_message(message: Message):
     user_id = message.from_user.id
     state = user_states.get(user_id)
     if not state:
-        await message.answer("Пожалуйста, выбирайте кнопки 🔽")
+        await message.answer("Пожалуйста, выбирайте кнопки 🔽", reply_markup=reminder_kb(show_examples=True))
         return
     step = state.get('step', 0)
     answers = state.get('answers', [])
