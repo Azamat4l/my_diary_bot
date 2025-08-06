@@ -915,5 +915,5 @@ async def catch_unexpected_text(message: Message):
         # Игнорируем команды, чтобы они работали нормально
         if message.text.startswith("/start") or message.text.startswith("/clear") or message.text.startswith("/help") or message.text.startswith("/serach") or message.text.startswith("/cancel"):
             return
-        # Отправляем предупреждение
+        # Отправляем предупреждение  Проверка все норм или нет
         await message.answer("⚠ Пожалуйста, используйте кнопки внизу или напишите /start для начала.")
