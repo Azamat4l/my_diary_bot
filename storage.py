@@ -65,23 +65,20 @@ def get_user_data(user_id: int) -> dict:
         with open(selected_flag_path, "r") as f:
             flag_data = json.load(f)
             timezone_selected = flag_data.get("timezone_selected", False)
-    # 🧠 Добавим загрузку или создание примеров
-    examples_path = f"examples_{user_id}.json"
-    if os.path.exists(examples_path):
-        with open(examples_path, "r", encoding="utf-8") as f:
-            examples = json.load(f)
-    else:
+    # Загружаем примеры из БД
+    examples = load_user_examples(user_id)
+    if not examples:
+        # Если нет в базе, кладём дефолтные и сохраняем туда
         examples = {
             "0": ["🌞 Сегодня я гулял и наслаждался погодой.", "📚 Прочитал интересную статью."],
             "1": ["😞 Опоздал на встречу.", "💤 Чувствовал себя уставшим весь день."],
             "2": ["📌 Закончить отчёт.", "🧹 Убраться в комнате."]
         }
-        with open(examples_path, "w", encoding="utf-8") as f:
-            json.dump(examples, f, ensure_ascii=False, indent=2)
+        save_user_examples(user_id, examples)
     return {
         "timezone": tz,
         "timezone_selected": timezone_selected,
-        "examples": examples  # <- всегда есть, и всегда личные
+        "examples": examples
     }
 
 def save_missed_entry(user_id, reason):
@@ -297,9 +294,11 @@ def save_diary(user_id: int, records: list[str]):
 def save_user_examples(user_id: int, examples_dict: dict):
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
+    # Удаляем все старые примеры для пользователя
+    c.execute("DELETE FROM examples WHERE user_id=?", (user_id,))
     for section, examples in examples_dict.items():
         encrypted = config.cipher.encrypt(json.dumps(examples, ensure_ascii=False).encode("utf-8"))
-        c.execute("INSERT OR REPLACE INTO examples (user_id, section, examples) VALUES (?, ?, ?)",
+        c.execute("INSERT INTO examples (user_id, section, examples) VALUES (?, ?, ?)",
                   (user_id, section, encrypted))
     conn.commit()
     conn.close()
