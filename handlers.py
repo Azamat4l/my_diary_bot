@@ -212,7 +212,7 @@ async def process_message(message: Message):
     answers = state.get('answers', [])
     answers.append(message.text)
     state['answers'] = answers
-    state['step'] = step + 1  # ✅ здесь увеличиваем шаг
+    state['step'] = step + 1  # ✅ здесь увеличиваем шаг 
     await ask_next_point(user_id)
 
 async def ask_next_point(user_id: int):
@@ -307,7 +307,9 @@ async def save_added_example(msg: types.Message, state: FSMContext):
     if example not in examples[section]:
         examples[section].append(example)
     # Сохраняем
-    save_user_data(user_id, {"examples": examples})
+    user_data = get_user_data(user_id)
+    user_data["examples"] = examples
+    save_user_data(user_id, user_data)
     # Показываем
     result = "\n".join(f"• {ex}" for ex in examples[section])
     await msg.answer(
@@ -915,5 +917,5 @@ async def catch_unexpected_text(message: Message):
         # Игнорируем команды, чтобы они работали нормально
         if message.text.startswith("/start") or message.text.startswith("/clear") or message.text.startswith("/help") or message.text.startswith("/serach") or message.text.startswith("/cancel"):
             return
-        # Отправляем предупреждение  Проверка все норм или нет
+        # Отправляем предупреждение
         await message.answer("⚠ Пожалуйста, используйте кнопки внизу или напишите /start для начала.")
