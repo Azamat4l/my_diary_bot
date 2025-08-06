@@ -14,14 +14,15 @@ fix_kb, get_point_keyboard, points_options_kb, location_choice_kb,
 reminder_count_kb, get_example_button, examples, reminder_menu_kb,
 ReplyKeyboardRemove, examples_menu_kb, location_request_kb,
 examples_section_kb, examples_edit_kb, examples as default_examples)
-from storage import (save_entry, register_user, get_total_users,
-get_user_file, save_reminder_settings,
+from storage import (save_entry, register_user, load_diary_content, save_diary_content, 
+get_total_users, save_reminder_settings, load_diary, save_diary, 
 clear_user_diary_with_backup, delete_last_entry, save_points, 
-load_reminder_settings, get_or_create_user_points,
+load_reminder_settings, get_or_create_user_points, load_user_examples,
 save_missed_entry, get_user_data, save_user_data, HIDDEN_MARKER)
 from timezonefinder import TimezoneFinder
 from functools import wraps
 import logging
+import sqlite3
 import pytz
 import os
 import re
@@ -257,9 +258,7 @@ async def examples_menu(msg: types.Message, state: FSMContext):
 #@block_during_entry()
 async def show_user_examples(msg: types.Message, state: FSMContext):
     user_id = msg.from_user.id
-    user_data = get_user_data(user_id)
-    # Пытаемся взять примеры пользователя
-    user_examples = user_data.get("examples", {})
+    user_examples = load_user_examples(user_id)
     # Объединяем: если у пользователя чего-то нет — берём из глобальных
     result = ""
     for section, label in [("0", "➕ Плюсы"), ("1", "➖ Минусы"), ("2", "✅ Сделано")]:
@@ -292,29 +291,25 @@ async def start_adding_example(msg: types.Message, state: FSMContext):
     await state.set_state(ExampleStates.adding_example)
 
 @router.message(ExampleStates.adding_example)
-#@block_during_entry()
 async def save_added_example(msg: types.Message, state: FSMContext):
     user_id = msg.from_user.id
-    user_data = get_user_data(user_id)
-    data = await state.get_data()
-    section = data.get("section")
     example = msg.text.strip()
     if not example:
         await msg.answer("⚠ Пример не может быть пустым.")
         return
-    # Достаём или создаём список примеров
-    if "examples" not in user_data:
-        user_data["examples"] = {}
-    if section not in user_data["examples"]:
-        user_data["examples"][section] = []
-    # Добавляем, если такого примера ещё нет
-    if example not in user_data["examples"][section]:
-        user_data["examples"][section].append(example)
-
+    data = await state.get_data()
+    section = data.get("section")  # "0", "1", "2"
+    # Загружаем текущие примеры из JSON
+    examples = load_user_examples(user_id)
+    if section not in examples:
+        examples[section] = []
+    # Добавляем, если нет такого
+    if example not in examples[section]:
+        examples[section].append(example)
     # Сохраняем
-    save_user_data(user_id, user_data)
+    save_user_data(user_id, {"examples": examples})
     # Показываем
-    result = "\n".join(f"• {ex}" for ex in user_data["examples"][section])
+    result = "\n".join(f"• {ex}" for ex in examples[section])
     await msg.answer(
         f"✅ Пример успешно добавлен!\n📋 Обновлённый список:\n{result}",
         reply_markup=examples_menu_kb
@@ -333,7 +328,7 @@ async def start_replacing_examples(msg: types.Message, state: FSMContext):
 @router.message(ExampleStates.replacing_examples, F.text.casefold() == "готово")
 #@block_during_entry()
 async def finish_replacing(msg: types.Message, state: FSMContext):
-    user_data = get_user_data(msg.from_user.id)
+    user_data = {"examples": load_user_examples(msg.from_user.id)}
     data = await state.get_data()
     section = data.get("section")
     new_examples = data.get("new_examples", [])
@@ -525,28 +520,19 @@ async def show_points(message: Message):
     await message.answer(text)
 
 @router.message(F.text == "📄 Отправить дневник")
-#@block_during_entry()
 async def send_diary_file(message: Message):
     user_id = message.from_user.id
-    file_path = get_user_file(user_id)
-    if not os.path.exists(file_path):
+    diary_content = load_diary_content(user_id)
+    if not diary_content.strip():
         await message.answer("У вас ещё нет записей.")
         return
-    # Читаем и расшифровываем
-    with open(file_path, "rb") as f:
-        encrypted = f.read()
-        try:
-            decrypted = config.cipher.decrypt(encrypted).decode("utf-8")
-        except Exception:
-            await message.answer("⚠ Ошибка при расшифровке дневника.")
-            return
-    # Создаем временный файл
-    temp_path = f"{file_path}.temp.txt"
+
+    temp_path = f"temp_diary_{user_id}.txt"
     with open(temp_path, "w", encoding="utf-8") as f:
-        f.write(decrypted)
+        f.write(diary_content)
+
     diary_file = FSInputFile(temp_path)
     await message.answer_document(document=diary_file, caption="Вот ваш дневник 📔")
-    # Удаляем временный файл
     os.remove(temp_path)
 
 @router.message(F.text == "🧩 Пункты предложений")
@@ -628,8 +614,32 @@ async def cmd_start(message: Message):
     # 👇 Показываем выбор только 1 раз
     if not user_data.get("timezone_selected"):
         await message.answer_sticker("CAACAgIAAxkBAAIiwWiHwfHnzDHoKjSKpBNN9vQ5VmeHAAJUAANBtVYMarf4xwiNAfo2BA")
+        welcome_message = (
+            "👋 Привет! Я твой дневник-бот.\n"
+            "Помогаю записывать мысли, цели и настроение. Вот как пользоваться:\n\n"
+            "📝 Примеры — помогают начать писать, если не знаешь с чего начать.\n"
+            "Там можно заменить или добавить свои.\n"
+            "📌 Пункты — это вопросы, которые показываются в начале записи\n"
+            "🔔 Напоминания — чтобы не забывать вести дневник.\n"
+            "🗂 Все записи сохраняются только тебе и шифруются 🔐\n"
+            "Ты можешь посмотреть или заменить их в любой момент.\n\n"
+            "Введения записи дневника выглядит примерно так:\n"
+            "➕ Что хорошего было?\n"
+            "➖ Что не очень?\n"
+            "📌 Что нужно сделать?\n\n"
+            "Если будут вопросы — просто напиши /help!"
+        )
+        await message.answer(welcome_message)
         await message.answer(
-            "👋 Привет! Чтобы бот присылал напоминания по вашему времени, выберите один из вариантов:\n\n"
+            "💡 Несколько советов, чтобы не потеряться:\n"
+            "• Бот будет понимать когда вы нажимаете на кнопки.\n"
+            "• Кнопки находятся внизу экрана — просто нажимай на них.\n"
+            "• Если не видишь кнопок, попробуй нажать значок клавиатуры рядом с полем ввода.\n"
+            "• Команды можно вводить вручную, начиная со знака «/», например /start.\n"
+            "• Если что-то непонятно — напиши /help, я помогу! 😊"
+        )
+        await message.answer(
+            "⏰ Чтобы бот присылал напоминания по вашему времени, выберите один из вариантов:\n\n"
             "📍 Отправить местоположение — чтобы определить ваш часовой пояс\n"
             "❌ Не отправлять — тогда будет использоваться время сервера (UTC+5 — Екатеринбург)",
             reply_markup=location_choice_kb,
@@ -639,21 +649,21 @@ async def cmd_start(message: Message):
     # 👇 Вставляем количество пользователей прямо в приветствие
     await message.answer(
         f"🧠 Дневник | {total} пользователей\n\n"
-        f"👋 Дорогой, {message.chat.first_name}! Я — твой бот-дневник.\n\n"
-        "Каждый день я буду напоминать тебе 3 раза:\n"
-        "➕ Что хорошего случилось\n"
-        "➖ Что было не очень\n"
-        "📌 Что хочешь сделать дальше\n\n"
-        "🔽 Просто нажми на одну из кнопок ниже, чтобы начать:",
-        reply_markup=start_kb
+        f"👋 Привет, {message.chat.first_name}!\n"
+        "Я буду напоминать тебе вести записи и хранить их только для тебя 🔐\n\n"
+        "➕ Что хорошего?\n"
+        "➖ Что плохо?\n"
+        "📌 Что сделать?\n\n"
+        "Нажми кнопку ниже, чтобы начать ⬇",
+        reply_markup=start_kb,
     )
+
     await message.answer(
-        "💡 Несколько советов, чтобы не потеряться:\n"
-        "• Бот будет понимать когда вы нажимаете на кнопки.\n"
-        "• Кнопки находятся внизу экрана — просто нажимай на них.\n"
-        "• Если не видишь кнопок, попробуй нажать значок клавиатуры рядом с полем ввода.\n"
-        "• Команды можно вводить вручную, начиная со знака «/», например /start.\n"
-        "• Если что-то непонятно — напиши /help, я помогу! 😊"
+        "💡 Совет:\n"
+        "• Используй кнопки внизу экрана\n"
+        "• Если пропали — нажми значок клавиатуры рядом с полем ввода.\n"
+        "• Команды начинаются с «/» — например, /start\n"
+        "• Нужна помощь? Напиши /help 😊"
     )
 
 @router.message(Command("help"))
@@ -677,15 +687,15 @@ async def help_command(message: Message):
     )
 
 @router.message(Command("clear"))
-#@block_during_entry()
 async def clear_diary(message: Message):
-    user_id = message.chat.id
-    clear_user_diary_with_backup(user_id)
-    filepath = get_user_file(user_id)
-    document = FSInputFile(filepath)
-    await message.answer_document(document=document, reply_markup=start_kb, caption="🧹 Ваш дневник очищен. Новый файл создан.")
     user_id = message.from_user.id
-    user_data = get_user_data(user_id)
+    save_diary_content(user_id, f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n")
+    temp_path = f"temp_diary_{user_id}.txt"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        f.write(f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n")
+    document = FSInputFile(temp_path)
+    await message.answer_document(document=document, caption="🧹 Ваш дневник очищен. Новый файл создан.", reply_markup=start_kb)
+    os.remove(temp_path)
 
 @router.message(Command("mytime"))
 #@block_during_entry()
@@ -721,35 +731,6 @@ class EditDiaryStates(StatesGroup):
     waiting_for_edit_choice = State()
     waiting_for_new_text = State()
     waiting_for_continue_or_finish = State()
-
-def get_user_file(user_id: int) -> str:
-    return os.path.join(DIARY_FOLDER, f"{user_id}.txt")
-
-def load_diary(user_id: int) -> list[str]:
-    filepath = get_user_file(user_id)
-    if not os.path.exists(filepath):
-        return []
-    try:
-        with open(filepath, "rb") as f:
-            encrypted_data = f.read()
-            decrypted_data = cipher.decrypt(encrypted_data).decode("utf-8")
-            entries = [e.strip() for e in decrypted_data.strip().split("\n\n") if e.strip()]
-            if entries and entries[0].startswith("Мой дневник"):
-                entries.pop(0)
-            return entries
-    except Exception as e:
-        print(f"Ошибка при расшифровке дневника: {e}")
-        return []
-
-def save_diary(user_id: int, records: list[str]):
-    filepath = get_user_file(user_id)
-    try:
-        content = "\n\n".join(records)
-        encrypted = cipher.encrypt(content.encode("utf-8"))
-        with open(filepath, "wb") as f:
-            f.write(encrypted)
-    except Exception as e:
-        print(f"Ошибка при шифровании дневника: {e}")
 
 @router.message(Command("cancel"), StateFilter("*"))
 #@block_during_entry()
@@ -919,26 +900,6 @@ async def process_continue_or_finish(callback: CallbackQuery, state: FSMContext)
     else:
         await callback.message.answer("✅ Редактирование завершено. Можете снова использовать /search или другие команды.", reply_markup=start_kb)
         await state.clear()
-
-async def ask_next_point(user_id: int):
-    state = user_states.get(user_id)
-    if not state:
-        return
-    answers = state.get("answers", [])
-    step = len(answers)
-    if step >= len(QUESTIONS):
-        # Когда все вопросы пройдены — показать итоговую запись
-        preview = "\n".join(f"{QUESTIONS[i]} {answers[i]}" for i in range(len(QUESTIONS)))
-        await bot.send_message(
-            user_id,
-            f"📋 Вот ваша запись:\n\n{preview}\n\nВы хотите сохранить запись или исправить?",
-            reply_markup=fix_kb
-        )
-        return
-    # Следующий вопрос
-    question = QUESTIONS[step]
-    markup = get_example_button(str(step))  # ✅ Показываем кнопку всегда
-    await bot.send_message(user_id, question, reply_markup=markup)
 
 @router.message(Command("search"))
 #@block_during_entry()

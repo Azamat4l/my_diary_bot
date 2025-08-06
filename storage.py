@@ -1,43 +1,88 @@
-from pytz import timezone
-from datetime import datetime
-import config
+import sqlite3
 import os
-import shutil
+from datetime import datetime
+from pytz import timezone
+from config import cipher
+import config
 import json
 
-POINTS_FILE = "points.json"
-DATA_FOLDER = "user_data"
-REMINDERS_FILE = "reminders.json"
-TIMEZONE_FILE = "user_timezones.json"
-HIDDEN_MARKER = "\u2063" # невидимый символ
-os.makedirs(DATA_FOLDER, exist_ok=True)
-USERS_FILE = "users.json"
+DB_PATH = "diary.db"
+HIDDEN_MARKER = "\u2063"
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS diaries (
+        user_id INTEGER,
+        content BLOB,
+        PRIMARY KEY(user_id)
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS missed (
+        user_id INTEGER,
+        text BLOB,
+        timestamp TEXT
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS reminders (
+        user_id INTEGER PRIMARY KEY,
+        times TEXT
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS points (
+        user_id INTEGER PRIMARY KEY,
+        content BLOB
+    )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS timezones (
+        user_id INTEGER PRIMARY KEY,
+        tz TEXT
+    )""")
+    conn.commit()
+    conn.close()
+
+init_db()
 
 def register_user(user_id: int):
-    if not os.path.exists(USERS_FILE):
-        with open(USERS_FILE, "w") as f:
-            json.dump([], f)
-    with open(USERS_FILE, "r") as f:
-        users = json.load(f)
-    if user_id not in users:
-        users.append(user_id)
-        with open(USERS_FILE, "w") as f:
-            json.dump(users, f)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (user_id,))
+    conn.commit()
+    conn.close()
 
 def get_total_users() -> int:
-    if not os.path.exists(USERS_FILE):
-        return 0
-    with open(USERS_FILE, "r") as f:
-        users = json.load(f)
-    return len(users)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT COUNT(*) FROM users")
+    result = c.fetchone()[0]
+    conn.close()
+    return result
 
 def get_user_data(user_id: int) -> dict:
-    filepath = os.path.join(DATA_FOLDER, f"{user_id}.json")
-    if not os.path.exists(filepath):
-        return {}
-    with open(filepath, "rb") as f:
-        decrypted = config.cipher.decrypt(f.read()).decode("utf-8")
-        return json.loads(decrypted)
+    tz = get_user_timezone(user_id)
+    selected_flag_path = f"timezone_flag_{user_id}.json"
+    timezone_selected = False
+    if os.path.exists(selected_flag_path):
+        with open(selected_flag_path, "r") as f:
+            flag_data = json.load(f)
+            timezone_selected = flag_data.get("timezone_selected", False)
+    # 🧠 Добавим загрузку или создание примеров
+    examples_path = f"examples_{user_id}.json"
+    if os.path.exists(examples_path):
+        with open(examples_path, "r", encoding="utf-8") as f:
+            examples = json.load(f)
+    else:
+        examples = {
+            "0": ["🌞 Сегодня я гулял и наслаждался погодой.", "📚 Прочитал интересную статью."],
+            "1": ["😞 Опоздал на встречу.", "💤 Чувствовал себя уставшим весь день."],
+            "2": ["📌 Закончить отчёт.", "🧹 Убраться в комнате."]
+        }
+        with open(examples_path, "w", encoding="utf-8") as f:
+            json.dump(examples, f, ensure_ascii=False, indent=2)
+    return {
+        "timezone": tz,
+        "timezone_selected": timezone_selected,
+        "examples": examples  # <- всегда есть, и всегда личные
+    }
 
 def save_missed_entry(user_id, reason):
     user_tz = get_user_timezone(user_id)
@@ -49,66 +94,80 @@ def save_missed_entry(user_id, reason):
         time_str = "🕛 День"
     else:
         time_str = "🌙 Вечер"
-
-    path = get_user_file(user_id)
-    if os.path.exists(path):
-        with open(path, "rb") as f:
-            decrypted = config.cipher.decrypt(f.read()).decode("utf-8")
+    new_entry = f"{time_str} — {now.strftime('%Y-%m-%d %H:%M')}\n⛔ {HIDDEN_MARKER}Пропуск записи. Причина - {reason}\n"
+    # 1. Сохраняем в отдельную таблицу missed (для статистики)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    encrypted = config.cipher.encrypt(new_entry.encode("utf-8"))
+    c.execute("INSERT INTO missed (user_id, text, timestamp) VALUES (?, ?, ?)",
+              (user_id, encrypted, now.isoformat()))
+    # 2. Также добавим эту запись в дневник (diaries)
+    c.execute("SELECT content FROM diaries WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    if row:
+        try:
+            diary_decrypted = config.cipher.decrypt(row[0]).decode("utf-8")
+        except:
+            diary_decrypted = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
     else:
-        decrypted = ""
-    # Добавляем новую запись
-    new_entry = f"\n\n{time_str} — {now.strftime('%Y-%m-%d %H:%M')}\n⛔ {HIDDEN_MARKER}Пропуск записи. Причина - {reason}\n"
-    updated_text = decrypted + new_entry
-    # Записываем обратно, зашифровывая
-    with open(path, "wb") as f:
-        encrypted = config.cipher.encrypt(updated_text.encode("utf-8"))
-        f.write(encrypted)
-    
+        diary_decrypted = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
+    new_diary_content = diary_decrypted.strip() + "\n\n" + new_entry.strip()
+    encrypted_diary = config.cipher.encrypt(new_diary_content.encode("utf-8"))
+    c.execute("INSERT OR REPLACE INTO diaries (user_id, content) VALUES (?, ?)", (user_id, encrypted_diary))
+    conn.commit()
+    conn.close()
+
 def load_reminder_settings():
-    if os.path.exists("reminders.json"):
-        with open("reminders.json", "rb") as f:
-            decrypted = config.cipher.decrypt(f.read()).decode("utf-8")
-            return json.loads(decrypted)
-    return {}
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT * FROM reminders")
+    rows = c.fetchall()
+    conn.close()
+    return {str(row[0]): eval(row[1]) for row in rows}
 
 def save_reminder_settings(user_id: int, times: list[str]):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO reminders (user_id, times) VALUES (?, ?)",
+              (user_id, str(times)))
+    conn.commit()
+    conn.close()
+
+def get_user_reminders(user_id: int) -> list[str]:
     settings = load_reminder_settings()
-    settings[str(user_id)] = times 
-    with open("reminders.json", "wb") as f:
-        encrypted = config.cipher.encrypt(json.dumps(settings, ensure_ascii=False, indent=2).encode("utf-8"))
-        f.write(encrypted)
+    return settings.get(str(user_id), [])
+
+def get_all_reminders():
+    return load_reminder_settings()
 
 def get_or_create_user_points(user_id: int) -> list:
-    filepath = get_user_points_path(user_id)
-    if os.path.exists(filepath):
-        with open(filepath, "rb") as f:
-            decrypted = config.cipher.decrypt(f.read()).decode("utf-8")
-            return json.loads(decrypted)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT content FROM points WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    if row:
+        decrypted = config.cipher.decrypt(row[0]).decode("utf-8")
+        points = eval(decrypted)
     else:
-        # Если индивидуального файла нет — читаем общие пункты из points.json
-        with open("points.json", "rb") as f:
-            default_points = json.load(f)
-        with open(filepath, "wb") as f:
-            encrypted = config.cipher.encrypt(json.dumps(default_points, ensure_ascii=False, indent=2).encode("utf-8"))
-            f.write(encrypted)
-        return default_points
-
-def get_user_points_path(user_id: int) -> str:
-    return os.path.join(DATA_FOLDER, f"{user_id}_points.json")
+        with open("points.json", "r", encoding="utf-8") as f:
+            points = json.load(f)
+        encrypted = config.cipher.encrypt(json.dumps(points, ensure_ascii=False).encode("utf-8"))
+        c.execute("INSERT INTO points (user_id, content) VALUES (?, ?)", (user_id, encrypted))
+        conn.commit()
+    conn.close()
+    return points
 
 def save_points(user_id: int, points: list):
-    path = get_user_points_path(user_id)
-    with open(path, "wb") as f:
-        encrypted = config.cipher.encrypt(json.dumps(points, ensure_ascii=False, indent=2).encode("utf-8"))
-        f.write(encrypted)
-
-def get_user_file(user_id: int) -> str:
-    directory = "diaries"
-    os.makedirs(directory, exist_ok=True)
-    return os.path.join(directory, f"{user_id}.txt")
+    encrypted = config.cipher.encrypt(json.dumps(points, ensure_ascii=False).encode("utf-8"))
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO points (user_id, content) VALUES (?, ?)", (user_id, encrypted))
+    conn.commit()
+    conn.close()
 
 def save_entry(user_id, entry_text, point_text):
-    filepath = get_user_file(user_id)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
     user_tz = get_user_timezone(user_id)
     now = datetime.now(timezone(user_tz))
     hour = now.hour
@@ -118,100 +177,159 @@ def save_entry(user_id, entry_text, point_text):
         time_period = "🕛 День"
     else:
         time_period = "🌙 Вечер"
-    existing = ""
-    if os.path.exists(filepath):
-        with open(filepath, "rb") as f:
-            encrypted = f.read()
-            if encrypted:
-                try:
-                    decrypted = config.cipher.decrypt(encrypted).decode("utf-8")
-                    existing = decrypted
-                except Exception as e:
-                    # print(f"Ошибка расшифровки старого дневника: {e}")
-                    existing = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
-    else:
-        existing = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
     header = f"\n\n{time_period} — {now.strftime('%Y-%m-%d %H:%M')}\n"
     point_line = f"📍 Пункт: {point_text.strip()}" if point_text.strip() else ""
-    full_entry = header
-    if point_line:
-        full_entry += point_line + "\n"
-    full_entry += entry_text.strip() + "\n"
-    new_content = existing + "\n\n" + full_entry.strip()
-    with open(filepath, "wb") as f:
-        encrypted = config.cipher.encrypt(new_content.encode("utf-8"))
-        f.write(encrypted)
+    full_entry = header + (point_line + "\n" if point_line else "") + entry_text.strip() + "\n"
 
-def clear_user_diary_with_backup(user_id):
-    filepath = get_user_file(user_id)
-    if os.path.exists(filepath):
-        backup_path = f"{filepath}.backup"
-        shutil.move(filepath, backup_path)  # создаём бэкап
-    # Создаем новый пустой файл (или с заглушкой)
-    with open(filepath, "wb") as f:
-        f.write(f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n".encode("utf-8"))
+    c.execute("SELECT content FROM diaries WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    if row:
+        try:
+            decrypted = config.cipher.decrypt(row[0]).decode("utf-8")
+        except:
+            decrypted = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
+    else:
+        decrypted = f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n"
 
+    new_content = decrypted.strip() + "\n\n" + full_entry.strip()
+    encrypted = config.cipher.encrypt(new_content.encode("utf-8"))
+    c.execute("INSERT OR REPLACE INTO diaries (user_id, content) VALUES (?, ?)", (user_id, encrypted))
+    conn.commit()
+    conn.close()
 
 def delete_last_entry(user_id):
-    path = get_user_file(user_id)
-    if os.path.exists(path):
-        with open(path, "rb") as f:
-            encrypted = f.read()
-            if not encrypted:
-                return  # пустой файл
-            try:
-                decrypted = config.cipher.decrypt(encrypted).decode("utf-8")
-            except Exception as e:
-                # print(f"Ошибка расшифровки при удалении: {e}")
-                return
-        # Удаляем последнюю запись (до предыдущего \n\n)
-        lines = decrypted.strip().split("\n")
-        while lines and lines[-1].strip() == "":
-            lines.pop()
-        while lines and lines[-1].strip() != "":
-            lines.pop()
-        new_content = "\n".join(lines).strip()
-        with open(path, "wb") as f:
-            encrypted = config.cipher.encrypt(new_content.encode("utf-8"))
-            f.write(encrypted)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT content FROM diaries WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    if not row:
+        conn.close()
+        return
+    try:
+        decrypted = config.cipher.decrypt(row[0]).decode("utf-8")
+    except:
+        conn.close()
+        return
+    lines = decrypted.strip().split("\n")
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    while lines and lines[-1].strip() != "":
+        lines.pop()
+    new_content = "\n".join(lines).strip()
+    encrypted = config.cipher.encrypt(new_content.encode("utf-8"))
+    c.execute("UPDATE diaries SET content=? WHERE user_id=?", (encrypted, user_id))
+    conn.commit()
+    conn.close()
 
-def get_user_reminders(user_id: int) -> list[str]:
-    """
-    Возвращает список напоминаний пользователя в формате HH:MM.
-    Если напоминаний нет — возвращает пустой список.
-    """
-    settings = load_reminder_settings()
-    return settings.get(str(user_id), [])
-
-def get_all_reminders():
-    if not os.path.exists(REMINDERS_FILE):
-        return {}
-    with open(REMINDERS_FILE, "rb") as f:
-        decrypted = config.cipher.decrypt(f.read()).decode("utf-8")
-        return json.loads(decrypted)
-
-def save_user_data(user_id: int, data: dict):
-    filepath = os.path.join(DATA_FOLDER, f"{user_id}.json")
-    with open(filepath, "wb") as f:
-        encrypted = config.cipher.encrypt(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
-        f.write(encrypted)
+def clear_user_diary_with_backup(user_id):
+    # Можно реализовать сохранение в отдельную таблицу backup_diaries, если нужно
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    empty_diary = config.cipher.encrypt(f"{HIDDEN_MARKER}📓 Мой Дневник 📓\n".encode("utf-8"))
+    c.execute("INSERT OR REPLACE INTO diaries (user_id, content) VALUES (?, ?)", (user_id, empty_diary))
+    conn.commit()
+    conn.close()
 
 def get_user_timezone(user_id: int) -> str:
-    user_data = get_user_data(user_id)
-    tz = user_data.get("timezone")
-    if not isinstance(tz, str) or not tz.strip():
-        return "Asia/Yekaterinburg"
-    return tz
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT tz FROM timezones WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    conn.close()
+    if row and row[0]:
+        return row[0]
+    return "Asia/Yekaterinburg"
 
 def set_user_timezone(user_id: int, tz: str):
-    """
-    Сохраняет временную зону пользователя.
-    """
-    if os.path.exists(TIMEZONE_FILE):
-        with open(TIMEZONE_FILE, "rb") as f:
-            data = json.load(f)
-    else:
-        data = {}
-    data[str(user_id)] = tz
-    with open(TIMEZONE_FILE, "wb") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO timezones (user_id, tz) VALUES (?, ?)", (user_id, tz))
+    conn.commit()
+    conn.close()
+
+def load_diary_content(user_id: int) -> str:
+    conn = sqlite3.connect("diary.db")
+    c = conn.cursor()
+    c.execute("SELECT content FROM diaries WHERE user_id = ?", (user_id,))
+    row = c.fetchone()
+    conn.close()
+    if row and row[0]:
+        try:
+            return config.cipher.decrypt(row[0]).decode("utf-8")
+        except Exception:
+            return ""
+    return ""
+
+def save_diary_content(user_id: int, text: str):
+    encrypted = config.cipher.encrypt(text.encode("utf-8"))
+    conn = sqlite3.connect("diary.db")
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO diaries (user_id, content) VALUES (?, ?)", (user_id, encrypted))
+    conn.commit()
+    conn.close()
+
+def load_diary(user_id: int) -> list[str]:
+    conn = sqlite3.connect("diary.db")
+    c = conn.cursor()
+    c.execute("SELECT content FROM diaries WHERE user_id=?", (user_id,))
+    row = c.fetchone()
+    conn.close()
+    if not row or not row[0]:
+        return []
+    try:
+        decrypted_data = config.cipher.decrypt(row[0]).decode("utf-8")
+        entries = [e.strip() for e in decrypted_data.strip().split("\n\n") if e.strip()]
+        if entries and entries[0].startswith("Мой дневник"):
+            entries.pop(0)
+        return entries
+    except Exception:
+        return []
+
+def save_diary(user_id: int, records: list[str]):
+    content = "\n\n".join(records)
+    encrypted = cipher.encrypt(content.encode("utf-8"))
+    conn = sqlite3.connect("diary.db")
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO diaries (user_id, content) VALUES (?, ?)", (user_id, encrypted))
+    conn.commit()
+    conn.close()
+
+def save_user_examples(user_id: int, examples_dict: dict):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    for section, examples in examples_dict.items():
+        encrypted = config.cipher.encrypt(json.dumps(examples, ensure_ascii=False).encode("utf-8"))
+        c.execute("INSERT OR REPLACE INTO examples (user_id, section, examples) VALUES (?, ?, ?)",
+                  (user_id, section, encrypted))
+    conn.commit()
+    conn.close()
+
+def load_user_examples(user_id: int) -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT section, examples FROM examples WHERE user_id=?", (user_id,))
+    rows = c.fetchall()
+    conn.close()
+    result = {}
+    for section, encrypted in rows:
+        try:
+            decrypted = config.cipher.decrypt(encrypted).decode("utf-8")
+            result[section] = json.loads(decrypted)
+        except:
+            result[section] = []
+    return result
+
+def save_user_data(user_id: int, data: dict):
+    # Сохраняем часовой пояс
+    tz = data.get("timezone")
+    if tz:
+        set_user_timezone(user_id, tz)
+    # ✅ Сохраняем флаг выбора часового пояса в отдельный JSON
+    if "timezone_selected" in data:
+        flag_path = f"timezone_flag_{user_id}.json"
+        with open(flag_path, "w") as f:
+            json.dump({"timezone_selected": data["timezone_selected"]}, f)
+    # ✅ Сохраняем примеры в SQLite (вместо JSON)
+    examples = data.get("examples")
+    if examples:
+        save_user_examples(user_id, examples)
