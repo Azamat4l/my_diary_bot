@@ -1,19 +1,19 @@
-# Игнорировать временные/резервные копии
-*.bak
-__pycache__/
-*.log
-*.pyc
+# # Игнорировать временные/резервные копии
+# *.bak
+# __pycache__/
+# *.log
+# *.pyc
 # Секреты и база
 .env
 # diary.db
-# Виртуальные окружения
-venv/
-algovenv/
-# Старые папки
-user_data/
-diaries/
-# Персональные JSON-файлы
-examples_*.json
-timezone_flag_*.json
-# Если есть временные логи
-debug_log.txt
+# # Виртуальные окружения
+# venv/
+# algovenv/
+# # Старые папки
+# user_data/
+# diaries/
+# # Персональные JSON-файлы
+# examples_*.json
+# timezone_flag_*.json
+# # Если есть временные логи
+# debug_log.txt
