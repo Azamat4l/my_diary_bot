@@ -1,21 +1,24 @@
-# 🗂 Кэш и временные файлы Python
+# Python cache и временные файлы
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.log
-*.bak
-# 🔐 Секретные данные
-.env
+# SQLite базы и бэкапы (базы не должны в git)
 diary.db
-# 🧪 Виртуальные окружения
+diary_backup.db
+# Папки с пользовательскими данными
+diaries/
+user_data/
+# Личные JSON-файлы с данными (часы, флаги и др.)
+points.json
+reminders.json
+timezone_flag_*.json
+users.json
+# Виртуальные окружения
 venv/
 algovenv/
-# 🗑 Старые папки и устаревшие данные
-user_data/
-diaries/
-# 📁 Личные JSON-файлы (пользовательские настройки и временные файлы)
-examples_*.json
-timezone_flag_*.json
-# 🐞 Отладочный лог
+# Секреты и переменные окружения
+.env
+# Логи
 debug_log.txt
