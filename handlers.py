@@ -31,7 +31,6 @@ router = Router()
 user_indexes = {} 
 tf = TimezoneFinder()
 
-# Проверка - save and not save diary
 # ##Отправить стикеры в боте и скопировать ссылку
 # from aiogram.enums import ContentType
 # @router.message(F.content_type == ContentType.STICKER)
