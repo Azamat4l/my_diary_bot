@@ -37,6 +37,12 @@ def init_db():
         user_id INTEGER PRIMARY KEY,
         tz TEXT
     )""")
+    c.execute("""CREATE TABLE IF NOT EXISTS examples (
+        user_id INTEGER,
+        section TEXT,
+        examples BLOB,
+        PRIMARY KEY (user_id, section)
+    )""")
     conn.commit()
     conn.close()
 
